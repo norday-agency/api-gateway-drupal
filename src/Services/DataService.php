@@ -16,9 +16,6 @@ use WoohooLabs\Yang\JsonApi\Hydrator\ClassDocumentHydrator;
 
 class DataService
 {
-    // Drupal's JSON:API returns at most 50 items per request.
-    private const COLLECTION_PAGE_SIZE = 50;
-
     /**
      * Build the canonical content path that mirrors the Drupal field_path filter.
      * Returns null for index/list requests (no slug).
@@ -583,27 +580,17 @@ class DataService
 
     /**
      * Call Drupal JSON API for contenttype data and return resource collection
-     *
-     * With $page the collection is fetched one page at a time; without it Drupal
-     * decides how many items it returns.
      */
-    public static function getContentType(Request $api_request, string $locale, string $type, ?string $slug = null, ?int $page = null)
+    public static function getContentType(Request $api_request, string $locale, string $type, ?string $slug = null)
     {
         $contentPath = self::buildContentPath($type, $slug);
         $tags = self::tagsForContentType($type, $contentPath);
 
-        $cache_id = hash('sha256', implode('.', array_filter([$locale, $type, $slug, http_build_query($api_request->query()), $page ? "page-{$page}" : null])));
-        $data = CacheContent::remember($cache_id, function () use ($api_request, $locale, $type, $slug, $page) {
+        $cache_id = hash('sha256', implode('.', array_filter([$locale, $type, $slug, http_build_query($api_request->query())])));
+        $data = CacheContent::remember($cache_id, function () use ($api_request, $locale, $type, $slug) {
             $peek_drupal = ($api_request->has('peek') && $api_request->get('peek') == 'drupal');
 
             $query = [];
-
-            if ($page !== null) {
-                $query['page'] = [
-                    'offset' => ($page - 1) * self::COLLECTION_PAGE_SIZE,
-                    'limit' => self::COLLECTION_PAGE_SIZE,
-                ];
-            }
 
             if ($slug) { // show content-type based on slug
                 $path = '/' . $slug;
@@ -641,12 +628,6 @@ class DataService
                 }
 
                 $query['sort'] = config("cms.sort.{$type}", config('cms.sort.default', 'title'));
-
-                // Items with the same sort value have no fixed order between two
-                // requests; the node id keeps the pages from overlapping.
-                if ($page !== null) {
-                    $query['sort'] .= ',drupal_internal__nid';
-                }
             }
 
             $query = http_build_query($query);
@@ -743,6 +724,11 @@ class DataService
 
             // Instantiate the synchronous JSON:API Client
             $client = new JsonApiClient($guzzleClient);
+
+            // use basic authentication if a config flag is set
+            if (config('cms.useBasicAuthentication') && config('cms.BasicAuthBase64String')) {
+                $request = $request->withHeader('Authorization', 'Basic ' . config('cms.BasicAuthBase64String'));
+            }
 
             // Send the request synchronously to retrieve the response
             $response = $client->sendRequest($request);

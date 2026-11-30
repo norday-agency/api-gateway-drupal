@@ -12,6 +12,9 @@ use IN10\ApiGatewayDrupal\Services\IncludeService;
 
 class DrupalController extends Controller
 {
+    // Drupal's JSON:API returns at most 50 items per request.
+    private const SITEMAP_PAGE_SIZE = 50;
+
     /**
      * Handle form post
      *
@@ -151,12 +154,10 @@ class DrupalController extends Controller
 
     private function fetchPageForType(int $page, $locale, $type)
     {
-        // A fresh request: the sitemap is cached for every visitor, so the query
-        // string of whoever asks first must not filter it.
-        if ($data = DataService::getContentType(new Request(), $locale, $type, null, $page)) {
-            return $data;
-        } else {
-            return null;
-        }
+        // Sorted on node id: without a fixed order two pages can overlap.
+        return DataService::getContentTypeByQuery([
+            'page' => ['offset' => ($page - 1) * self::SITEMAP_PAGE_SIZE, 'limit' => self::SITEMAP_PAGE_SIZE],
+            'sort' => 'drupal_internal__nid',
+        ], $locale, $type);
     }
 }
