@@ -94,8 +94,8 @@ class DrupalController extends Controller
         // Fallback: build sitemap from Drupal content
         $cacheKey = 'items';
 
-        Cache::remember($cacheKey, 3600, function () use (&$request) {
-            return $this->fillMap($request);
+        Cache::remember($cacheKey, 3600, function () {
+            return $this->fillMap();
         });
 
         return response()->view('api-gateway-drupal::sitemap', [
@@ -109,19 +109,24 @@ class DrupalController extends Controller
         return $date ? Carbon::parse($date)->toAtomString() : null;
     }
 
-    private function fillMap($request)
+    private function fillMap()
     {
         $items = [];
         foreach (config('app.supported_locales') as $locale) {
             foreach (array_keys(config('cms.types')) as $type) {
                 $page = 1;
 
+                // Same test as the langcode filter on the content endpoints: a type
+                // that is exempt there holds items that belong to every locale.
+                $perLanguage = config('cms.langcode_filter.enabled', true)
+                    && !in_array($type, config('cms.langcode_filter.except_types', []), true);
+
                 while (1) {
-                    if ($data = $this->fetchPageForType($page, $request, $locale, $type)) {
-                        $data->each(function ($item) use ($locale, &$items) {
+                    if ($data = $this->fetchPageForType($page, $locale, $type)) {
+                        $data->each(function ($item) use ($locale, $perLanguage, &$items) {
                             // Without a translation Drupal returns the item in its original
                             // language, and the page does not exist under this locale.
-                            if (isset($item->langcode) && $item->langcode !== $locale) {
+                            if ($perLanguage && isset($item->langcode) && $item->langcode !== $locale) {
                                 return;
                             }
 
@@ -144,9 +149,11 @@ class DrupalController extends Controller
         return $items;
     }
 
-    private function fetchPageForType(int $page = 1, Request $request, $locale, $type)
+    private function fetchPageForType(int $page, $locale, $type)
     {
-        if ($data = DataService::getContentType($request, $locale, $type, null, $page)) {
+        // A fresh request: the sitemap is cached for every visitor, so the query
+        // string of whoever asks first must not filter it.
+        if ($data = DataService::getContentType(new Request(), $locale, $type, null, $page)) {
             return $data;
         } else {
             return null;

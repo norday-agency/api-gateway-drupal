@@ -641,6 +641,12 @@ class DataService
                 }
 
                 $query['sort'] = config("cms.sort.{$type}", config('cms.sort.default', 'title'));
+
+                // Items with the same sort value have no fixed order between two
+                // requests; the node id keeps the pages from overlapping.
+                if ($page !== null) {
+                    $query['sort'] .= ',drupal_internal__nid';
+                }
             }
 
             $query = http_build_query($query);
