@@ -16,6 +16,9 @@ use WoohooLabs\Yang\JsonApi\Hydrator\ClassDocumentHydrator;
 
 class DataService
 {
+    // Drupal's JSON:API returns at most 50 items per request.
+    private const COLLECTION_PAGE_SIZE = 50;
+
     /**
      * Build the canonical content path that mirrors the Drupal field_path filter.
      * Returns null for index/list requests (no slug).
@@ -580,17 +583,27 @@ class DataService
 
     /**
      * Call Drupal JSON API for contenttype data and return resource collection
+     *
+     * With $page the collection is fetched one page at a time; without it Drupal
+     * decides how many items it returns.
      */
-    public static function getContentType(Request $api_request, string $locale, string $type, ?string $slug = null)
+    public static function getContentType(Request $api_request, string $locale, string $type, ?string $slug = null, ?int $page = null)
     {
         $contentPath = self::buildContentPath($type, $slug);
         $tags = self::tagsForContentType($type, $contentPath);
 
-        $cache_id = hash('sha256', implode('.', array_filter([$locale, $type, $slug, http_build_query($api_request->query())])));
-        $data = CacheContent::remember($cache_id, function () use ($api_request, $locale, $type, $slug) {
+        $cache_id = hash('sha256', implode('.', array_filter([$locale, $type, $slug, http_build_query($api_request->query()), $page ? "page-{$page}" : null])));
+        $data = CacheContent::remember($cache_id, function () use ($api_request, $locale, $type, $slug, $page) {
             $peek_drupal = ($api_request->has('peek') && $api_request->get('peek') == 'drupal');
 
             $query = [];
+
+            if ($page !== null) {
+                $query['page'] = [
+                    'offset' => ($page - 1) * self::COLLECTION_PAGE_SIZE,
+                    'limit' => self::COLLECTION_PAGE_SIZE,
+                ];
+            }
 
             if ($slug) { // show content-type based on slug
                 $path = '/' . $slug;

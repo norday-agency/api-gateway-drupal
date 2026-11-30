@@ -103,11 +103,10 @@ class DrupalController extends Controller
         ])->header('Content-Type', 'text/xml');
     }
 
-    private function formatDate($carbonObject)
+    // Drupal sends the edit date as an ISO 8601 string.
+    private function formatDate($date): ?string
     {
-        if ($carbonObject instanceof \Illuminate\Support\Carbon or $carbonObject instanceof \Carbon\Carbon) {
-            return $carbonObject->tz('Europe/Berlin')->format('Y-m-d\Th:i:sP');
-        }
+        return $date ? Carbon::parse($date)->toAtomString() : null;
     }
 
     private function fillMap($request)
@@ -120,6 +119,12 @@ class DrupalController extends Controller
                 while (1) {
                     if ($data = $this->fetchPageForType($page, $request, $locale, $type)) {
                         $data->each(function ($item) use ($locale, &$items) {
+                            // Without a translation Drupal returns the item in its original
+                            // language, and the page does not exist under this locale.
+                            if (isset($item->langcode) && $item->langcode !== $locale) {
+                                return;
+                            }
+
                             $url = config('app.website_url') . (($locale === config('app.base_locale', 'nl')) ? $item->slug : '/' . $locale . $item->slug);
                             if (Carbon::now()->timestamp >= strtotime($item->publish_date)) {
                                 $lastModified = $item->edit_date;
@@ -141,9 +146,7 @@ class DrupalController extends Controller
 
     private function fetchPageForType(int $page = 1, Request $request, $locale, $type)
     {
-        $request->request->set('page', $page);
-
-        if ($data = DataService::getContentType($request, $locale, $type)) {
+        if ($data = DataService::getContentType($request, $locale, $type, null, $page)) {
             return $data;
         } else {
             return null;
