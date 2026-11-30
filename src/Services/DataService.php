@@ -725,6 +725,11 @@ class DataService
             // Instantiate the synchronous JSON:API Client
             $client = new JsonApiClient($guzzleClient);
 
+            // use basic authentication if a config flag is set
+            if (config('cms.useBasicAuthentication') && config('cms.BasicAuthBase64String')) {
+                $request = $request->withHeader('Authorization', 'Basic ' . config('cms.BasicAuthBase64String'));
+            }
+
             // Send the request synchronously to retrieve the response
             $response = $client->sendRequest($request);
 

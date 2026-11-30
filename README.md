@@ -96,3 +96,13 @@ Lists take `?page=n` and `?limit=n`. A `limit` between 1 and `cms.pagination.max
 A page past the last item returns a 404. Set `cms.pagination.empty_page_ok` to `true` (`CMS_PAGINATION_EMPTY_PAGE_OK`) to get a 200 with `data: []` and the `pagination` block instead.
 
 If your project published `config/cms.php` with its own `pagination` array, add `max_limit` and `empty_page_ok` there: the package defaults do not merge into a published array.
+
+## Sitemap
+
+`GET /admin/v1.0/sitemap` returns an XML sitemap of every type in `cms.types`, in every locale in `app.supported_locales`. Add the address of the website to `config/app.php`; without it the sitemap has paths instead of full URLs:
+
+```
+'website_url' => env('WEBSITE_URL'),
+```
+
+A page is listed under a locale only when it exists in that language. The result is cached for an hour.

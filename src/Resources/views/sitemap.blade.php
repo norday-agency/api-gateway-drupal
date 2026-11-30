@@ -4,7 +4,9 @@
         <url>
             <loc>{{ $post[0] }}</loc>
             <priority>{{ $post[2] }}</priority>
-            <lastmod>{{ $post[1] }}</lastmod>
+            @if ($post[1])
+                <lastmod>{{ $post[1] }}</lastmod>
+            @endif
             <changefreq>{{ $post[3] }}</changefreq>
         </url>
     @endforeach
