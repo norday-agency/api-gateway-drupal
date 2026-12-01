@@ -80,6 +80,9 @@ class TranslationService
                 $hydrator = new ClassDocumentHydrator();
                 $hydratedData = $hydrator->hydrate($response->document());
                 $prefix = $supportedLocale === config('app.base_locale') ? '' : '/' . $supportedLocale;
+            } else {
+                // Without an answer from Drupal the result is not cached.
+                CacheContent::failed();
             }
             $translations[$supportedLocale] = (isset($hydratedData[0]) && $hydratedData[0]->langcode === $supportedLocale) ? ($prefix . ($hydratedData[0]->slug ?? $hydratedData[0]->field_path)) : null;
         }

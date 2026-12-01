@@ -106,6 +106,22 @@ class DataService
         ];
     }
 
+    /**
+     * The output of a resource as plain data, the way it goes into the response.
+     *
+     * Rendering runs every lookup a resource does (translations, related
+     * lists). Doing it here, inside the cache callback, caches the outcome
+     * instead of the resource: those lookups then run once per cached page,
+     * not on every request.
+     *
+     * @param mixed $resource
+     * @return mixed
+     */
+    protected static function render($resource)
+    {
+        return (new JsonResponse($resource))->getData(true);
+    }
+
     public static function getParagraphType(Request $api_request, string $locale, string $id) // : ?AnonymousResourceCollection
     {
         $cache_id = hash('sha256', implode('.', array_filter([$locale, 'paragraph', $id])));
@@ -548,6 +564,8 @@ class DataService
                     $data['data'] = ($peek_drupal) ? $hydratedData : $resource::collection($hydratedData);
                     $data['pagination'] = self::pagination($page, $page_limit, $response->document());
                 }
+
+                $data['data'] = self::render($data['data']);
             } else {
                 $data['data'] = 'Incorrect data received';
             }
@@ -682,6 +700,11 @@ class DataService
                 return $data;
             }
 
+            if (!$response->isSuccessfulDocument([200, 202])) {
+                // Whoever is rendering a page with this lookup must not cache the gap.
+                CacheContent::failed();
+            }
+
             if (!$response->isSuccessfulDocument([200, 202]) && class_exists('\Bugsnag\BugsnagLaravel\Facades\Bugsnag')) {
                 \Bugsnag\BugsnagLaravel\Facades\Bugsnag::notifyError('Drupal Error: ' . $response->getStatusCode(), $response->getReasonPhrase());
             }
@@ -745,6 +768,11 @@ class DataService
                 }
 
                 return $resource::collection($hydratedData);
+            }
+
+            if (!$response->isSuccessfulDocument([200, 202])) {
+                // Whoever is rendering a page with this lookup must not cache the gap.
+                CacheContent::failed();
             }
 
             if (!$response->isSuccessfulDocument([200, 202]) && class_exists('\Bugsnag\BugsnagLaravel\Facades\Bugsnag')) {
@@ -829,6 +857,11 @@ class DataService
 
         //     return $translation;
         // }, [$type]);
+
+        if (!$response->isSuccessfulDocument([200, 202])) {
+            // Whoever is rendering a page with this lookup must not cache the gap.
+            CacheContent::failed();
+        }
 
         if (!$response->isSuccessfulDocument([200, 202]) && class_exists('\Bugsnag\BugsnagLaravel\Facades\Bugsnag')) {
             \Bugsnag\BugsnagLaravel\Facades\Bugsnag::notifyError('Drupal Error: ' . $response->getStatusCode(), $response->getReasonPhrase());
