@@ -24,6 +24,17 @@ class CacheContent
     protected const TAG_INDEX_PREFIX = 'api_gateway_drupal_cache_tags:';
 
     /**
+     * One entry per remember() callback that is running, innermost last.
+     *
+     * A callback can do lookups of its own (a rendered page fetches related
+     * lists). Each entry collects what the value being built depends on: the
+     * tags of those lookups, and whether one of them failed.
+     *
+     * @var array<int, array{tags: string[], failed: bool}>
+     */
+    protected static $running = [];
+
+    /**
      * Get an item from the cache, or execute the given Closure and store the result.
      *
      * Caching is tiered by HTTP status (resolved from an array 'statusCode' key
@@ -32,6 +43,10 @@ class CacheContent
      *   - 404 / 410 "not found"         → cached briefly via config('cms.cache.negative_ttl'),
      *                                      untracked (negative caching against scans).
      *   - any other error (5xx, …)      → not cached (transient).
+     *
+     * A value is also not cached when a lookup inside the callback failed (see
+     * failed()). Tags of lookups inside the callback are added to the entry, so
+     * flushing one of those tags flushes this entry too.
      *
      * @param string       $name     Cache key for the value itself.
      * @param Closure      $callback Produces the value on a cache miss.
@@ -51,14 +66,34 @@ class CacheContent
 
         $useTags = $self->supportTags() && !empty($tags);
 
+        // Whatever is being built around this call depends on these tags,
+        // whether the value below comes from the cache or not.
+        $self->reportTags($tags);
+
         // Check if we already have a cached value.
         $cached = $useTags ? Cache::tags($tags)->get($name) : Cache::get($name);
         if (!is_null($cached)) {
             return $cached;
         }
 
-        // Execute the callback to get the value.
-        $value = $callback();
+        // Execute the callback to get the value, and collect what it depends on.
+        self::$running[] = ['tags' => [], 'failed' => false];
+
+        try {
+            $value = $callback();
+        } finally {
+            $collected = array_pop(self::$running);
+        }
+
+        // A lookup inside the callback failed, so the value is incomplete.
+        // Caching it would keep the gap until the entry expires.
+        if ($collected['failed']) {
+            self::failed();
+
+            return $value;
+        }
+
+        $nestedTags = array_values(array_diff($collected['tags'], $tags));
 
         $code = $self->resolveResponseStatusCode($value);
 
@@ -68,14 +103,16 @@ class CacheContent
             // Happy path: the cache store supports tags natively (Redis/Memcached).
             if ($useTags) {
                 Cache::tags($tags)->put($name, $value, $ttl);
+
+                // A tagged entry is only found again under its own tags, so
+                // the nested tags cannot be added to it. They go in the index.
+                $self->trackTags($nestedTags, $name, $tags);
             } else {
                 Cache::put($name, $value, $ttl);
 
                 // Record this key in each tag's index so we can find it
                 // again when someone calls flush($tag).
-                if ($tags) {
-                    $self->trackTags($tags, $name);
-                }
+                $self->trackTags(array_merge($tags, $nestedTags), $name);
             }
 
             return $value;
@@ -104,7 +141,22 @@ class CacheContent
 
         // Any other error (5xx, 403, 429, …) is transient — never cache it, or
         // we'd keep serving a stale error after the upstream recovers.
+        self::failed();
+
         return $value;
+    }
+
+    /**
+     * Report that a lookup failed, for example because Drupal gave an error.
+     *
+     * The value that is being built inside a remember() callback is then
+     * incomplete and will not be cached.
+     */
+    public static function failed(): void
+    {
+        foreach (self::$running as $index => $collected) {
+            self::$running[$index]['failed'] = true;
+        }
     }
 
     /**
@@ -129,9 +181,12 @@ class CacheContent
         $flushAll = is_null($tags);
         $tags = $self->normalizeTags($tags);
 
-        // Happy path: native tag flush on Redis/Memcached.
+        // Happy path: native tag flush on Redis/Memcached. The index holds the
+        // entries that depend on these tags through a nested lookup.
         if ($self->supportTags() && $tags) {
-            return Cache::tags($tags)->flush();
+            $flushed = Cache::tags($tags)->flush();
+
+            return $self->flushTrackedTags($tags) || $flushed;
         }
 
         // Fallback path: walk our manual index and forget each tracked key.
@@ -172,6 +227,16 @@ class CacheContent
         }
 
         return null;
+    }
+
+    /**
+     * Add tags to every remember() callback that is running.
+     */
+    protected function reportTags(array $tags): void
+    {
+        foreach (self::$running as $index => $collected) {
+            self::$running[$index]['tags'] = array_values(array_unique(array_merge($collected['tags'], $tags)));
+        }
     }
 
     /**
@@ -231,9 +296,14 @@ class CacheContent
      *    from the index (entry still expires via its own TTL, so worst case
      *    is one entry not flushed by the next tag flush).
      *  - The index grows over time and is only reset on flush() of that tag.
+     *
+     * @param string[] $entryTags The entry's own tags when it is stored with
+     *                            Laravel's native tags, needed to forget it.
      */
-    protected function trackTags(array $tags, string $name): void
+    protected function trackTags(array $tags, string $name, array $entryTags = []): void
     {
+        $entry = $entryTags ? ['key' => $name, 'tags' => $entryTags] : $name;
+
         foreach ($tags as $tag) {
             $indexKey = $this->tagIndexKey($tag);
 
@@ -241,8 +311,8 @@ class CacheContent
             $keys = Cache::get($indexKey, []);
 
             // Avoid duplicates if the same key gets re-cached.
-            if (!in_array($name, $keys, true)) {
-                $keys[] = $name;
+            if (!in_array($entry, $keys, true)) {
+                $keys[] = $entry;
 
                 // forever() — no TTL. The index has to outlive its entries.
                 Cache::forever($indexKey, $keys);
@@ -272,7 +342,8 @@ class CacheContent
             // Cache::forget() returns false for already-expired/missing keys,
             // which is harmless — we just don't flip $flushed in that case.
             foreach ($keys as $key) {
-                $flushed = Cache::forget($key) || $flushed;
+                $forgotten = is_array($key) ? Cache::tags($key['tags'])->forget($key['key']) : Cache::forget($key);
+                $flushed = $forgotten || $flushed;
             }
 
             // Throw the index card away too, so the next remember() rebuilds

@@ -97,6 +97,15 @@ A page past the last item returns a 404. Set `cms.pagination.empty_page_ok` to `
 
 If your project published `config/cms.php` with its own `pagination` array, add `max_limit` and `empty_page_ok` there: the package defaults do not merge into a published array.
 
+## What is cached
+
+A content response (`/{locale}/{type}` and `/{locale}/{type}/{slug}`) is cached as its rendered output, for `cms.cache.ttl`. A resource's `toArray()` therefore runs once per cached response, not on every request. Keep in mind:
+
+- After a change to a resource class, clear the cache (`php artisan cache:clear`) to see it.
+- Lookups a resource does through `DataService` or `TranslationService` add their tags to the response. A page that shows a list of news is flushed together with `news:index`.
+- Anything else a resource computes at request time, such as "events from today", stays as it was rendered until the entry is flushed or expires.
+- When such a lookup fails, the response is not cached, so the gap does not stick.
+
 ## Sitemap
 
 `GET /admin/v1.0/sitemap` returns an XML sitemap of every type in `cms.types`, in every locale in `app.supported_locales`. Add the address of the website to `config/app.php`; without it the sitemap has paths instead of full URLs:
